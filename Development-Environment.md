@@ -298,7 +298,12 @@ query {
 
 ホストの `frontend/` および `backend/` ディレクトリがコンテナ内にマウントされているため、ローカルでファイルを編集するだけで変更が反映される。
 
-> **注意:** `package.json` の依存関係を変更した場合は `docker compose up --build` で再ビルドが必要。
+> **注意:** `package.json` の依存関係を変更した場合は、コンテナ内で `npm install` を実行する。
+>
+> ```bash
+> docker compose exec worker npm install    # バックエンド
+> docker compose exec frontend npm install  # フロントエンド
+> ```
 
 ---
 

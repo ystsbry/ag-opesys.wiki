@@ -26,30 +26,58 @@
 
 ## サービス構成
 
-ローカル開発環境は Docker Compose で3つのサービスを起動する。
+ローカル開発環境は Docker Compose で4つのサービスを起動する。Caddy をリバースプロキシとして配置し、カスタムドメインで HTTPS アクセスを提供する。
 
 ```
-┌─────────────────────────────────────────────────┐
-│  Docker Compose                                 │
-│                                                 │
-│  ┌──────────┐  ┌──────────┐  ┌──────────────┐  │
-│  │ frontend │  │  worker  │  │   postgres   │  │
-│  │ (Vite)   │  │ (Wrangler│  │ (PostgreSQL) │  │
-│  │ :3000    │  │  :8787)  │  │   :5432      │  │
-│  └──────────┘  └────┬─────┘  └──────┬───────┘  │
-│                     │               │           │
-│                     └───depends_on──┘           │
-│                                                 │
-└─────────────────────────────────────────────────┘
+                    ┌─────────────────┐
+                    │   ホストマシン    │
+                    │                 │
+                    │  /etc/hosts     │
+                    │  127.0.0.1      │
+                    │    local.ag-opesys.dev
+                    │    api.local.ag-opesys.dev
+                    └────────┬────────┘
+                             │ :443
+┌────────────────────────────┼────────────────────────────┐
+│  Docker Compose            │                            │
+│                     ┌──────┴──────┐                     │
+│                     │    caddy    │                     │
+│                     │  (Caddy 2)  │                     │
+│                     │  :80 / :443 │                     │
+│                     └──┬──────┬───┘                     │
+│          ┌─────────────┘      └─────────────┐           │
+│          ▼                                  ▼           │
+│  ┌──────────────┐                  ┌──────────────┐     │
+│  │   frontend   │                  │    worker    │     │
+│  │   (Vite)     │                  │  (Wrangler)  │     │
+│  │    :3000     │                  │    :8787     │     │
+│  └──────────────┘                  └──────┬───────┘     │
+│                                           │             │
+│                                    ┌──────┴───────┐     │
+│                                    │   postgres   │     │
+│                                    │ (PostgreSQL) │     │
+│                                    │    :5432     │     │
+│                                    └──────────────┘     │
+└─────────────────────────────────────────────────────────┘
          │
     Auth0 (dev テナント)  ← 外部サービス
 ```
 
 | サービス | 技術スタック | ポート | 説明 |
 |---|---|---|---|
-| frontend | SolidJS + Vite | 3000 | フロントエンド SPA |
-| worker | Hono + GraphQL Yoga + Wrangler | 8787 | バックエンド API (Cloudflare Workers ローカルモード) |
+| caddy | Caddy 2 | 80, 443 | リバースプロキシ (HTTPS 終端) |
+| frontend | SolidJS + Vite | 3000 (内部) | フロントエンド SPA |
+| worker | Hono + GraphQL Yoga + Wrangler | 8787 (内部) | バックエンド API (Cloudflare Workers ローカルモード) |
 | postgres | PostgreSQL 17 | 5432 | データベース |
+
+### ドメインとルーティング
+
+| ドメイン | 転送先 |
+|---|---|
+| `https://local.ag-opesys.dev` | frontend (Vite :3000) |
+| `https://api.local.ag-opesys.dev` | worker (Wrangler :8787) |
+
+Caddy は `tls internal` により自己署名証明書を自動生成する。
 
 ## セットアップ手順
 
@@ -65,7 +93,15 @@ cd ag-opesys
 > git submodule update --init --recursive
 > ```
 
-### 2. 環境変数ファイルの作成
+### 2. hosts ファイルの設定
+
+`/etc/hosts` (Windows の場合 `C:\Windows\System32\drivers\etc\hosts`) に以下を追加する。
+
+```
+127.0.0.1 local.ag-opesys.dev api.local.ag-opesys.dev
+```
+
+### 3. 環境変数ファイルの作成
 
 プロジェクトルートに `.env` ファイルを作成する。
 
@@ -97,16 +133,24 @@ UID/GID はホストマシンの値に合わせる。確認方法:
 echo "UID=$(id -u) GID=$(id -g)"
 ```
 
-### 3. Docker イメージのビルド
+### 4. Docker イメージのビルド
 
 ```bash
 docker compose build
 ```
 
-### 4. 起動
+### 5. 起動
 
 ```bash
 docker compose up
+```
+
+### 6. Caddy の証明書を信頼する (任意)
+
+初回アクセス時、Caddy の自己署名証明書に対してブラウザが警告を出す。警告を解消するには、Caddy の内部 CA 証明書を OS に信頼させる。
+
+```bash
+docker compose exec caddy caddy trust
 ```
 
 ---
@@ -119,6 +163,7 @@ docker compose up -d
 
 # ログの確認
 docker compose logs -f              # 全サービス
+docker compose logs -f caddy        # Caddy のみ
 docker compose logs -f worker       # バックエンドのみ
 docker compose logs -f frontend     # フロントエンドのみ
 docker compose logs -f postgres     # PostgreSQL のみ
@@ -145,9 +190,9 @@ dev テナントの SPA アプリケーションに以下の URL を登録する
 
 | 設定項目 | 値 |
 |---|---|
-| Allowed Callback URLs | `http://localhost:3000/callback` |
-| Allowed Logout URLs | `http://localhost:3000` |
-| Allowed Web Origins | `http://localhost:3000` |
+| Allowed Callback URLs | `https://local.ag-opesys.dev/callback` |
+| Allowed Logout URLs | `https://local.ag-opesys.dev` |
+| Allowed Web Origins | `https://local.ag-opesys.dev` |
 
 ### フロントエンドでの利用
 
@@ -216,13 +261,13 @@ docker compose up -d
 
 | サービス | URL | 説明 |
 |---|---|---|
-| フロントエンド | http://localhost:3000 | SolidJS SPA |
-| GraphQL エンドポイント | http://localhost:8787/graphql | GraphQL Yoga (GraphiQL UI 付き) |
-| ヘルスチェック | http://localhost:8787/health | `{"status":"ok"}` を返す |
+| フロントエンド | https://local.ag-opesys.dev | SolidJS SPA |
+| GraphQL エンドポイント | https://api.local.ag-opesys.dev/graphql | GraphQL Yoga (GraphiQL UI 付き) |
+| ヘルスチェック | https://api.local.ag-opesys.dev/health | `{"status":"ok"}` を返す |
 
 ### GraphQL の動作確認
 
-ブラウザで http://localhost:8787/graphql にアクセスすると GraphiQL が利用できる。
+ブラウザで https://api.local.ag-opesys.dev/graphql にアクセスすると GraphiQL が利用できる。
 
 ```graphql
 query {
@@ -262,17 +307,37 @@ query {
 ### ポートが既に使用されている
 
 ```
-Error: listen EADDRINUSE :::3000
+Error: listen EADDRINUSE :::443
 ```
 
-他のプロセスがポートを使用している場合は停止するか、`.env` でポートを変更する。
+他のプロセスがポート 80/443 を使用している場合は停止する。
 
 ```bash
 # 使用中のプロセスを確認
-lsof -i :3000
-lsof -i :8787
+lsof -i :80
+lsof -i :443
 lsof -i :5432
 ```
+
+### ドメインにアクセスできない
+
+`/etc/hosts` にエントリが追加されているか確認する。
+
+```bash
+# 名前解決の確認
+ping local.ag-opesys.dev
+ping api.local.ag-opesys.dev
+```
+
+### HTTPS 証明書の警告が出る
+
+Caddy の内部 CA 証明書を OS に信頼させる。
+
+```bash
+docker compose exec caddy caddy trust
+```
+
+または、ブラウザで手動で証明書を許可する。
 
 ### node_modules の不整合
 

@@ -301,8 +301,8 @@ query {
 > **注意:** `package.json` の依存関係を変更した場合は、コンテナ内で `npm install` を実行する。
 >
 > ```bash
-> docker compose exec worker npm install    # バックエンド
-> docker compose exec frontend npm install  # フロントエンド
+> cd backend && npm run install:in-docker   # バックエンド
+> cd frontend && npm run install:in-docker  # フロントエンド
 > ```
 
 ---

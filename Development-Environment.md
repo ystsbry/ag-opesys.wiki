@@ -26,7 +26,7 @@
 
 ## サービス構成
 
-ローカル開発環境は Docker Compose で4つのサービスを起動する。Caddy をリバースプロキシとして配置し、カスタムドメインで HTTPS アクセスを提供する。
+ローカル開発環境は Docker Compose で5つのサービスを起動する。Caddy をリバースプロキシとして配置し、カスタムドメインで HTTPS アクセスを提供する。データベースはローカルの PostgreSQL に Neon HTTP プロキシ経由で接続する。
 
 ```
                     ┌─────────────────┐
@@ -52,7 +52,12 @@
 │  │   (Vite)     │                  │  (Wrangler)  │     │
 │  │    :3000     │                  │    :8787     │     │
 │  └──────────────┘                  └──────┬───────┘     │
-│                                           │             │
+│                                           │ HTTP        │
+│                                    ┌──────┴───────┐     │
+│                                    │  neon-proxy  │     │
+│                                    │    :4444     │     │
+│                                    └──────┬───────┘     │
+│                                           │ TCP         │
 │                                    ┌──────┴───────┐     │
 │                                    │   postgres   │     │
 │                                    │ (PostgreSQL) │     │
@@ -68,7 +73,10 @@
 | caddy | Caddy 2 | 80, 443 | リバースプロキシ (HTTPS 終端) |
 | frontend | SolidJS + Vite | 3000 (内部) | フロントエンド SPA |
 | worker | Hono + GraphQL Yoga + Wrangler | 8787 (内部) | バックエンド API (Cloudflare Workers ローカルモード) |
+| neon-proxy | local-neon-http-proxy | 4444 | Neon HTTP プロキシ (ローカル PostgreSQL を Neon 互換 API で公開) |
 | postgres | PostgreSQL 17 | 5432 | データベース |
+
+> **ローカル開発の仕組み:** 本番では `@neondatabase/serverless` が Neon のサーバーに HTTP で接続する。ローカルでは `local-neon-http-proxy` が同じ HTTP API をローカル PostgreSQL の前に提供し、同じドライバーコードがそのまま動作する。
 
 ### ドメインとルーティング
 
@@ -127,6 +135,19 @@ AUTH0_CLIENT_ID=<dev テナントの SPA クライアント ID>
 AUTH0_AUDIENCE=<dev テナントの API identifier>
 ```
 
+また、バックエンド用の Wrangler ローカル環境変数ファイルを作成する。
+
+```bash
+cp backend/.dev.vars.example backend/.dev.vars
+```
+
+`.dev.vars` の内容:
+
+```env
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/ag_opesys
+NEON_PROXY_URL=http://neon-proxy:4444
+```
+
 UID/GID はホストマシンの値に合わせる。確認方法:
 
 ```bash
@@ -167,6 +188,7 @@ docker compose logs -f caddy        # Caddy のみ
 docker compose logs -f worker       # バックエンドのみ
 docker compose logs -f frontend     # フロントエンドのみ
 docker compose logs -f postgres     # PostgreSQL のみ
+docker compose logs -f neon-proxy   # Neon HTTP プロキシのみ
 
 # 停止
 docker compose down
@@ -218,7 +240,16 @@ dev テナントの SPA アプリケーションに以下の URL を登録する
 
 ---
 
-## データベース (PostgreSQL)
+## データベース (PostgreSQL + Neon HTTP プロキシ)
+
+ローカル開発環境ではローカルの PostgreSQL に `local-neon-http-proxy` 経由で接続する。アプリケーションコードは本番 (Neon) と同じ `@neondatabase/serverless` ドライバをそのまま使用できる。
+
+### 接続方法
+
+| 接続元 | 方法 | 接続先 |
+|---|---|---|
+| worker (アプリ) | `@neondatabase/serverless` (HTTP) | neon-proxy:4444 → postgres:5432 |
+| ホスト (psql, drizzle-kit) | TCP 直接接続 | localhost:5432 |
 
 ### 接続情報
 
@@ -229,6 +260,7 @@ dev テナントの SPA アプリケーションに以下の URL を登録する
 | User | `postgres` |
 | Password | `postgres` |
 | Database | `ag_opesys` |
+| Neon HTTP プロキシ | `localhost:4444` |
 
 ### 接続文字列
 
@@ -246,10 +278,31 @@ docker compose exec postgres psql -U postgres -d ag_opesys
 psql -h localhost -p 5432 -U postgres -d ag_opesys
 ```
 
+### マイグレーション
+
+drizzle-kit はローカル PostgreSQL に TCP で直接接続する (プロキシ不要)。
+
+```bash
+cd backend
+
+export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/ag_opesys"
+
+# スキーマを直接反映 (開発用)
+npm run db:push
+
+# マイグレーションファイル生成
+npm run db:generate
+
+# マイグレーション実行
+npm run db:migrate
+
+# Drizzle Studio でデータ確認
+npm run db:studio
+```
+
 ### データのリセット
 
 ```bash
-# PostgreSQL のボリュームのみ削除して再作成
 docker compose down
 docker volume rm ag-opesys_postgres_data
 docker compose up -d
@@ -374,4 +427,16 @@ docker compose logs postgres
 
 # コンテナ内から接続テスト
 docker compose exec postgres pg_isready -U postgres
+```
+
+### Neon HTTP プロキシに接続できない
+
+worker から DB への接続エラーが出る場合、neon-proxy の状態を確認する。
+
+```bash
+# neon-proxy のログを確認
+docker compose logs neon-proxy
+
+# ホストからプロキシの動作確認
+curl http://localhost:4444
 ```

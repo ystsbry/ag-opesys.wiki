@@ -20,7 +20,7 @@
 |---|---|
 | Cloudflare Workers | バックエンド API のホスティング |
 | Auth0 | 認証・認可 |
-| Supabase | データベース (PostgreSQL) |
+| Neon | データベース (PostgreSQL) |
 | Cloudflare R2 | Terraform state の保管 |
 
 ## ディレクトリ構成
@@ -37,7 +37,7 @@ infra/
 │   │   ├── main.tf
 │   │   ├── variables.tf
 │   │   └── outputs.tf
-│   └── supabase/
+│   └── neon/
 │       ├── main.tf
 │       ├── variables.tf
 │       └── outputs.tf
@@ -75,13 +75,17 @@ Auth0 のアプリケーションと API リソースサーバーを管理する
 
 callback URL、logout URL、web origins は環境ごとに異なる値を設定する。
 
-### supabase
+### neon
 
-Supabase プロジェクトの作成を管理する。
+Neon プロジェクト・ブランチ・エンドポイント・データベース・ロールを管理する。
 
 | リソース | 説明 |
 |---|---|
-| `supabase_project.main` | Supabase プロジェクト (リージョン: ap-northeast-1) |
+| `neon_project.main` | Neon プロジェクト (リージョン: aws-ap-northeast-1) |
+| `neon_branch.main` | メインブランチ |
+| `neon_endpoint.main` | コンピュートエンドポイント (read_write) |
+| `neon_database.main` | データベース |
+| `neon_role.app` | アプリケーション用ロール |
 
 ---
 
@@ -198,13 +202,11 @@ terraform apply tfplan
 | `AUTH0_CLIENT_SECRET` | Auth0 管理 API クライアントシークレット |
 | `AUTH0_API_IDENTIFIER` | Auth0 API 識別子 (audience) |
 
-#### Supabase
+#### Neon
 
 | Secret 名 | 説明 |
 |---|---|
-| `SUPABASE_ACCESS_TOKEN` | Supabase 管理 API アクセストークン |
-| `SUPABASE_ORGANIZATION_ID` | Supabase 組織 ID |
-| `SUPABASE_DATABASE_PASSWORD` | Supabase PostgreSQL データベースパスワード |
+| `NEON_API_KEY` | Neon API キー |
 
 ### 運用上の注意
 

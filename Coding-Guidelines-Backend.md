@@ -28,7 +28,7 @@
 | API | GraphQL Yoga + Pothos (コードファースト) |
 | ORM | Drizzle ORM + drizzle-zod |
 | バリデーション | Zod (drizzle-zod で自動生成) |
-| データベース | PostgreSQL (Supabase) |
+| データベース | PostgreSQL (Neon) |
 | 認証 | Auth0 (JWT) |
 | 言語 | TypeScript (strict mode) |
 

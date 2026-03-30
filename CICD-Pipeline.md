@@ -1,6 +1,6 @@
 # CI/CD パイプライン
 
-本プロジェクトの CI/CD は GitHub Actions で構成する。PR・push 時のコード品質チェック、AI によるコードレビュー、Terraform によるインフラデプロイの 3 種類のパイプラインがある。
+本プロジェクトの CI/CD は GitHub Actions で構成する。PR 時のコード品質チェック、AI によるコードレビュー、Terraform によるインフラデプロイの 3 種類のパイプラインがある。
 
 ## 目次
 
@@ -17,7 +17,7 @@
 
 | ワークフロー | ファイル | トリガー | 用途 |
 |---|---|---|---|
-| CI | `ci.yml` | push / PR (main) | format・lint・typecheck・test |
+| CI | `ci.yml` | PR (main) | format・lint・typecheck・test・build |
 | Claude Code Review | `claude-code-review.yml` | PR / `@claude review` コメント | AI コードレビュー |
 | Claude Security Review | `claude-sec-review.yml` | PR / `@claude sec-review` コメント | AI セキュリティレビュー |
 | Claude Reply | `claude-reply.yml` | PR レビューコメント `@claude reply` | AI レビュー返信 |
@@ -31,21 +31,18 @@
 
 ワークフローファイル: `.github/workflows/ci.yml`
 
-`main` ブランチへの push および PR 時に、フロントエンド・バックエンドそれぞれで 4 つのチェックを実行する。2 つのジョブは並列に実行される。
+`main` ブランチへの PR 時に、フロントエンド・バックエンドそれぞれで 4 つのチェックを並列に実行する。すべてのチェックが通過した後、ビルドチェックを実行する。フロントエンドとバックエンドのジョブも互いに並列で実行される。
 
 ```
-push / PR (main)
-  ├── Frontend ジョブ
-  │     ├── format:check  (Prettier)
-  │     ├── lint           (ESLint)
-  │     ├── typecheck      (tsc --noEmit)
-  │     └── test           (Vitest)
-  │
-  └── Backend ジョブ
-        ├── format:check  (Prettier)
-        ├── lint           (ESLint)
-        ├── typecheck      (tsc --noEmit)
-        └── test           (Vitest)
+PR (main)
+  ├── Frontend (並列)                    ├── Backend (並列)
+  │   ├── format:check  (Prettier)      │   ├── format:check  (Prettier)
+  │   ├── lint           (ESLint)       │   ├── lint           (ESLint)
+  │   ├── typecheck      (tsc --noEmit) │   ├── typecheck      (tsc --noEmit)
+  │   └── test           (Vitest)       │   └── test           (Vitest)
+  │         │                           │         │
+  │         ▼                           │         ▼
+  │   build (vite build)                │   build (wrangler build)
 ```
 
 ### 各ステップの詳細
@@ -56,6 +53,7 @@ push / PR (main)
 | lint | `eslint .` | ESLint (flat config) | 静的解析を実行し、構文エラーや非推奨パターンを検出する |
 | typecheck | `tsc --noEmit` | TypeScript | 型チェックのみ実行する。出力ファイルは生成しない |
 | test | `vitest run` | Vitest | ユニットテストを実行する |
+| build | `vite build` / `wrangler build` | Vite / Wrangler | ビルドが正常に完了するか検証する。4 つのチェックがすべて通過した後に実行される |
 
 ### ツール構成
 

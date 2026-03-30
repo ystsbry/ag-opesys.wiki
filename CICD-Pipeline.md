@@ -1,12 +1,13 @@
 # CI/CD パイプライン
 
-本プロジェクトの CI/CD は GitHub Actions で構成する。PR 時のコード品質チェック、AI によるコードレビュー、Terraform によるインフラデプロイの 3 種類のパイプラインがある。
+本プロジェクトの CI/CD は GitHub Actions で構成する。PR 時のコード品質チェック、AI によるコードレビュー、アプリケーションデプロイ、Terraform によるインフラデプロイの 4 種類のパイプラインがある。
 
 ## 目次
 
 - [パイプライン一覧](#パイプライン一覧)
 - [CI — コード品質チェック](#ci--コード品質チェック)
 - [AI コードレビュー](#ai-コードレビュー)
+- [Deploy — アプリケーションデプロイ](#deploy--アプリケーションデプロイ)
 - [Terraform デプロイ](#terraform-デプロイ)
 - [ローカルでの実行方法](#ローカルでの実行方法)
 - [必要な GitHub Secrets](#必要な-github-secrets)
@@ -21,6 +22,7 @@
 | Claude Code Review | `claude-code-review.yml` | PR / `@claude review` コメント | AI コードレビュー |
 | Claude Security Review | `claude-sec-review.yml` | PR / `@claude sec-review` コメント | AI セキュリティレビュー |
 | Claude Reply | `claude-reply.yml` | PR レビューコメント `@claude reply` | AI レビュー返信 |
+| Deploy | `deploy.yml` | 手動トリガー | フロントエンド・バックエンドのデプロイ |
 | Terraform | `terraform.yml` | 手動トリガー | インフラデプロイ |
 
 ---
@@ -146,6 +148,51 @@ PR のレビューコメントに `@claude reply` を含めると、該当箇所
 
 ---
 
+## Deploy — アプリケーションデプロイ
+
+### 概要
+
+ワークフローファイル: `.github/workflows/deploy.yml`
+
+手動トリガー (`workflow_dispatch`) でブランチ・デプロイ対象・環境を選択して実行する。フロントエンドは Cloudflare Pages、バックエンドは Cloudflare Workers にデプロイする。
+
+| パラメータ | 選択肢 | 説明 |
+|---|---|---|
+| ブランチ | (GitHub UI で選択) | デプロイするブランチ |
+| target | `frontend` / `backend` / `both` | デプロイ対象 |
+| environment | `dev` / `stg` / `prod` | 対象環境 |
+
+### 実行フロー
+
+```
+手動トリガー (ブランチ・target・environment を選択)
+  │
+  ├── Frontend (target が frontend or both)
+  │     npm ci → vite build → wrangler pages deploy
+  │     → Cloudflare Pages: ag-opesys-{env}
+  │
+  └── Backend (target が backend or both)
+        npm ci → wrangler deploy
+        → Cloudflare Workers: ag-opesys-{env}-api
+```
+
+`both` を選択した場合、フロントエンドとバックエンドは並列にデプロイされる。
+
+### デプロイ先リソース名
+
+| 環境 | フロントエンド (Pages) | バックエンド (Workers) |
+|---|---|---|
+| dev | `ag-opesys-dev` | `ag-opesys-dev-api` |
+| stg | `ag-opesys-stg` | `ag-opesys-stg-api` |
+| prod | `ag-opesys-prod` | `ag-opesys-prod-api` |
+
+### 運用上の注意
+
+- `prod` 環境へのデプロイは GitHub Environments に承認者 (required reviewers) を設定することを推奨する
+- デプロイ前に CI のチェックが通過していることを確認すること
+
+---
+
 ## Terraform デプロイ
 
 ワークフローファイル: `.github/workflows/terraform.yml`
@@ -206,10 +253,23 @@ npm run test
 
 ## 必要な GitHub Secrets
 
-CI ワークフローに追加の Secrets は不要である。AI コードレビューには以下の Secret が必要になる。
+CI ワークフローに追加の Secrets は不要である。
+
+### AI コードレビュー
 
 | Secret 名 | 用途 |
 |---|---|
 | `ANTHROPIC_API_KEY` | Claude Code Review / Security Review / Reply で使用する Anthropic API キー |
+
+### Deploy
+
+| Secret 名 | 用途 |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API トークン |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare アカウント ID |
+
+> **注意:** Terraform ワークフローと同じ Secrets を使用する。GitHub Environments (`dev`, `stg`, `prod`) に設定することを推奨する。
+
+### Terraform
 
 Terraform 用の Secrets は [Infrastructure — 必要な GitHub Secrets](Infrastructure#必要な-github-secrets) を参照。

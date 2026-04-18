@@ -26,7 +26,7 @@
 
 ## サービス構成
 
-ローカル開発環境は Docker Compose で 6 つのサービスを起動する。Caddy をリバースプロキシとして配置し、カスタムドメインで HTTPS アクセスを提供する。フロントエンドは役割別に `staff-ui` と `owner-ui` の 2 つの SPA に分かれている。データベースはローカルの PostgreSQL に Neon HTTP プロキシ経由で接続する。
+ローカル開発環境は Docker Compose で 5 つのサービスを起動する。Caddy をリバースプロキシとして配置し、カスタムドメインで HTTPS アクセスを提供する。フロントエンドは役割別に `staff-ui` と `owner-ui` の 2 つの SPA に分かれている。バックエンドは Node.js で動く Hono サーバ（本番は Cloud Run）で、ローカルの PostgreSQL に TCP で直接接続する。
 
 ```
                     ┌─────────────────────┐
@@ -50,14 +50,9 @@
 │         ▼                    ▼                    ▼         │
 │  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐   │
 │  │   staff-ui   │    │   owner-ui   │    │    worker    │   │
-│  │   (Vite)     │    │   (Vite)     │    │  (Wrangler)  │   │
+│  │   (Vite)     │    │   (Vite)     │    │  (Hono+tsx)  │   │
 │  │    :3000     │    │    :3000     │    │    :8787     │   │
 │  └──────────────┘    └──────────────┘    └──────┬───────┘   │
-│                                                 │ HTTP      │
-│                                          ┌──────┴───────┐   │
-│                                          │  neon-proxy  │   │
-│                                          │    :4444     │   │
-│                                          └──────┬───────┘   │
 │                                                 │ TCP       │
 │                                          ┌──────┴───────┐   │
 │                                          │   postgres   │   │
@@ -74,11 +69,10 @@
 | caddy | Caddy 2 | 80, 443 | リバースプロキシ (HTTPS 終端) |
 | staff-ui | SolidJS + Vite | 3000 (内部) | スタッフ向けフロントエンド SPA |
 | owner-ui | SolidJS + Vite | 3000 (内部) | オーナー向けフロントエンド SPA |
-| worker | Hono + GraphQL Yoga + Wrangler | 8787 (内部) | バックエンド API (Cloudflare Workers ローカルモード) |
-| neon-proxy | local-neon-http-proxy | 4444 | Neon HTTP プロキシ (ローカル PostgreSQL を Neon 互換 API で公開) |
+| worker | Hono + GraphQL Yoga + Node.js (tsx watch) | 8787 (内部) | バックエンド API（本番は Cloud Run、ローカルはコンテナで tsx watch） |
 | postgres | PostgreSQL 17 | 5432 | データベース |
 
-> **ローカル開発の仕組み:** 本番では `@neondatabase/serverless` が Neon のサーバーに HTTP で接続する。ローカルでは `local-neon-http-proxy` が同じ HTTP API をローカル PostgreSQL の前に提供し、同じドライバーコードがそのまま動作する。
+> **ローカル開発の仕組み:** 本番では Cloud Run 上の Node.js プロセスが Neon (PostgreSQL) に TCP で接続する。ローカルでは同じ Node.js プロセスを `tsx watch` で起動し、Compose の `postgres` サービスに TCP で接続する。`pg` + `drizzle-orm/node-postgres` を使っているため本番とローカルで同じドライバコードが動作する。
 
 ### ドメインとルーティング
 
@@ -86,7 +80,7 @@
 |---|---|
 | `https://staff.local.ag-opesys.dev` | staff-ui (Vite :3000) |
 | `https://owner.local.ag-opesys.dev` | owner-ui (Vite :3000) |
-| `https://api.local.ag-opesys.dev` | worker (Wrangler :8787) |
+| `https://api.local.ag-opesys.dev` | worker (Node.js/Hono :8787) |
 
 Caddy は `tls internal` により自己署名証明書を自動生成する。
 
@@ -138,17 +132,10 @@ AUTH0_CLIENT_ID=<dev テナントの SPA クライアント ID>
 AUTH0_AUDIENCE=<dev テナントの API identifier>
 ```
 
-また、バックエンド用の Wrangler ローカル環境変数ファイルを作成する。
+バックエンド固有の環境変数はすべて `compose.yaml` 内で `worker` サービスに直接渡しているため、追加の `.env` ファイルをバックエンドに作成する必要はない。ホストから `tsx` でバックエンドを起動したい場合のみ、`backend/.env.example` を参考にして `backend/.env` を作成する。
 
 ```bash
-cp backend/.dev.vars.example backend/.dev.vars
-```
-
-`.dev.vars` の内容:
-
-```env
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/ag_opesys
-NEON_PROXY_URL=http://neon-proxy:4444
+cp backend/.env.example backend/.env  # 任意（ホスト起動用）
 ```
 
 UID/GID はホストマシンの値に合わせる。確認方法:
@@ -192,7 +179,6 @@ docker compose logs -f worker       # バックエンドのみ
 docker compose logs -f staff-ui     # スタッフ向け UI のみ
 docker compose logs -f owner-ui     # オーナー向け UI のみ
 docker compose logs -f postgres     # PostgreSQL のみ
-docker compose logs -f neon-proxy   # Neon HTTP プロキシのみ
 
 # 停止
 docker compose down
@@ -244,27 +230,26 @@ dev テナントの SPA アプリケーションに以下の URL を登録する
 
 ---
 
-## データベース (PostgreSQL + Neon HTTP プロキシ)
+## データベース (PostgreSQL)
 
-ローカル開発環境ではローカルの PostgreSQL に `local-neon-http-proxy` 経由で接続する。アプリケーションコードは本番 (Neon) と同じ `@neondatabase/serverless` ドライバをそのまま使用できる。
+ローカル開発環境ではローカルの PostgreSQL に TCP で直接接続する。アプリケーションは `pg` + `drizzle-orm/node-postgres` を使用し、本番の Neon にも同じドライバで接続する（Neon は PostgreSQL ワイヤ互換）。
 
 ### 接続方法
 
 | 接続元 | 方法 | 接続先 |
 |---|---|---|
-| worker (アプリ) | `@neondatabase/serverless` (HTTP) | neon-proxy:4444 → postgres:5432 |
+| worker (アプリ) | `pg` + `drizzle-orm/node-postgres` (TCP) | postgres:5432 |
 | ホスト (psql, drizzle-kit) | TCP 直接接続 | localhost:5432 |
 
 ### 接続情報
 
 | 項目 | デフォルト値 |
 |---|---|
-| Host | `localhost` |
+| Host | `localhost` (ホストから) / `postgres` (コンテナ間) |
 | Port | `5432` |
 | User | `postgres` |
 | Password | `postgres` |
 | Database | `ag_opesys` |
-| Neon HTTP プロキシ | `localhost:4444` |
 
 ### 接続文字列
 
@@ -320,26 +305,17 @@ docker compose up -d
 |---|---|---|
 | スタッフ向け UI | https://staff.local.ag-opesys.dev | SolidJS SPA |
 | オーナー向け UI | https://owner.local.ag-opesys.dev | SolidJS SPA |
-| GraphQL エンドポイント | https://api.local.ag-opesys.dev/graphql | GraphQL Yoga (GraphiQL UI 付き) |
+| Staff GraphQL | https://api.local.ag-opesys.dev/graphql/staff | GraphQL Yoga (GraphiQL UI 付き) |
+| Owner GraphQL | https://api.local.ag-opesys.dev/graphql/owner | GraphQL Yoga (GraphiQL UI 付き) |
 | ヘルスチェック | https://api.local.ag-opesys.dev/health | `{"status":"ok"}` を返す |
 
 ### GraphQL の動作確認
 
-ブラウザで https://api.local.ag-opesys.dev/graphql にアクセスすると GraphiQL が利用できる。
+ブラウザで https://api.local.ag-opesys.dev/graphql/staff (または `/graphql/owner`) にアクセスすると GraphiQL が利用できる。
 
 ```graphql
 query {
   hello
-}
-```
-
-レスポンス:
-
-```json
-{
-  "data": {
-    "hello": "Hello from Hono + Yoga on Cloudflare Workers"
-  }
 }
 ```
 
@@ -353,7 +329,7 @@ query {
 |---|---|---|
 | staff-ui | Vite HMR | `staff-ui/` |
 | owner-ui | Vite HMR | `owner-ui/` |
-| worker | Wrangler dev | `backend/` |
+| worker | `tsx watch` (TypeScript ランタイム再起動) | `backend/` |
 
 ホストの `staff-ui/`、`owner-ui/`、`backend/` ディレクトリがコンテナ内にマウントされているため、ローカルでファイルを編集するだけで変更が反映される。
 
@@ -437,14 +413,11 @@ docker compose logs postgres
 docker compose exec postgres pg_isready -U postgres
 ```
 
-### Neon HTTP プロキシに接続できない
+### worker から DB に接続できない
 
-worker から DB への接続エラーが出る場合、neon-proxy の状態を確認する。
+`DATABASE_URL` が `postgres://postgres:postgres@postgres:5432/ag_opesys` になっているかを確認する（`compose.yaml` で自動設定される）。worker のログと postgres のログを見比べる。
 
 ```bash
-# neon-proxy のログを確認
-docker compose logs neon-proxy
-
-# ホストからプロキシの動作確認
-curl http://localhost:4444
+docker compose logs worker
+docker compose logs postgres
 ```

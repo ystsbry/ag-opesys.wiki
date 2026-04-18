@@ -44,7 +44,7 @@ PR (main)
   │   └── test                     │   └── test                     │   └── test
   │         │                      │         │                      │         │
   │         ▼                      │         ▼                      │         ▼
-  │   build (vite build)           │   build (vite build)           │   build (wrangler build)
+  │   build (vite build)           │   build (vite build)           │   build (tsc)
 ```
 
 ### 各ステップの詳細
@@ -55,7 +55,7 @@ PR (main)
 | lint | `eslint .` | ESLint (flat config) | 静的解析を実行し、構文エラーや非推奨パターンを検出する |
 | typecheck | `tsc --noEmit` | TypeScript | 型チェックのみ実行する。出力ファイルは生成しない |
 | test | `vitest run` | Vitest | ユニットテストを実行する |
-| build | `vite build` / `wrangler build` | Vite / Wrangler | ビルドが正常に完了するか検証する。4 つのチェックがすべて通過した後に実行される |
+| build | `vite build` / `tsc` | Vite / TypeScript | ビルドが正常に完了するか検証する。4 つのチェックがすべて通過した後に実行される |
 
 ### ツール構成
 
@@ -76,8 +76,8 @@ PR (main)
 |---|---|---|
 | ESLint | `backend/eslint.config.js` | typescript-eslint |
 | Prettier | `backend/.prettierrc` | |
-| Vitest | `backend/vitest.config.ts` | node 環境、`cloudflare:workers` はモックでエイリアス |
-| TypeScript | `backend/tsconfig.json` | `strict: true`, `types: ["@cloudflare/workers-types"]` |
+| Vitest | `backend/vitest.config.ts` | node 環境 |
+| TypeScript | `backend/tsconfig.json` | `strict: true`, `types: ["node"]`, `outDir: "./dist"` |
 
 ### ESLint 共通ルール
 
@@ -157,7 +157,7 @@ PR のレビューコメントに `@claude reply` を含めると、該当箇所
 
 ワークフローファイル: `.github/workflows/deploy.yml`
 
-手動トリガー (`workflow_dispatch`) でブランチ・デプロイ対象・環境を選択して実行する。フロントエンドは Cloudflare Pages、バックエンドは Cloudflare Workers にデプロイする。
+手動トリガー (`workflow_dispatch`) でブランチ・デプロイ対象・環境を選択して実行する。フロントエンドは Cloudflare Pages、バックエンドは Google Cloud Run にデプロイする。
 
 | パラメータ | 選択肢 | 説明 |
 |---|---|---|
@@ -179,19 +179,24 @@ PR のレビューコメントに `@claude reply` を含めると、該当箇所
   │     → Cloudflare Pages: ag-opesys-{env}-owner
   │
   └── Backend (target が backend or all)
-        npm ci → wrangler deploy
-        → Cloudflare Workers: ag-opesys-{env}-api
+        WIF 認証 (google-github-actions/auth)
+         → docker build --target runner
+         → docker push (Artifact Registry)
+         → deploy-cloudrun@v2
+        → Cloud Run: ag-opesys-{env}-api
 ```
 
 `all` を選択した場合、staff-ui・owner-ui・バックエンドは並列にデプロイされる。
 
 ### デプロイ先リソース名
 
-| 環境 | Staff UI (Pages) | Owner UI (Pages) | バックエンド (Workers) |
+| 環境 | Staff UI (Pages) | Owner UI (Pages) | バックエンド (Cloud Run) |
 |---|---|---|---|
 | dev | `ag-opesys-dev-staff` | `ag-opesys-dev-owner` | `ag-opesys-dev-api` |
 | stg | `ag-opesys-stg-staff` | `ag-opesys-stg-owner` | `ag-opesys-stg-api` |
 | prod | `ag-opesys-prod-staff` | `ag-opesys-prod-owner` | `ag-opesys-prod-api` |
+
+バックエンドの Docker イメージは Artifact Registry の `{gcp-region}-docker.pkg.dev/{gcp-project}/ag-opesys-{env}-api/ag-opesys-{env}-api` リポジトリにプッシュされ、タグは `$GITHUB_SHA` を使用する。
 
 ### 運用上の注意
 
@@ -272,12 +277,25 @@ CI ワークフローに追加の Secrets は不要である。
 
 ### Deploy
 
+#### フロントエンド (Cloudflare Pages)
+
 | Secret 名 | 用途 |
 |---|---|
-| `CLOUDFLARE_API_TOKEN` | Cloudflare API トークン |
+| `CLOUDFLARE_API_TOKEN` | Cloudflare API トークン (Pages デプロイ用) |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare アカウント ID |
 
-> **注意:** Terraform ワークフローと同じ Secrets を使用する。GitHub Environments (`dev`, `stg`, `prod`) に設定することを推奨する。
+#### バックエンド (Google Cloud Run, WIF)
+
+環境ごとの GitHub Environment (`dev` / `stg` / `prod`) に **Variables** として設定する。Service Account キーは WIF を利用するため不要。
+
+| 名前 | 種別 | 用途 |
+|---|---|---|
+| `GCP_PROJECT_ID` | Variable | GCP プロジェクト ID |
+| `GCP_REGION` | Variable | GCP リージョン (例: `asia-northeast1`) |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | Variable | WIF プロバイダのフルリソース名 (Terraform `workload_identity_provider` 出力) |
+| `GCP_DEPLOYER_SA_EMAIL` | Variable | デプロイ用 SA のメール (Terraform `deployer_service_account_email` 出力) |
+
+> **注意:** GitHub Environments (`dev`, `stg`, `prod`) に設定することを推奨する。`prod` には承認者 (required reviewers) を設定する。
 
 ### Terraform
 

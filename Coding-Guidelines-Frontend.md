@@ -1,6 +1,6 @@
 # コーディングガイドライン — フロントエンド
 
-フロントエンド (SolidJS) の開発における規約・方針をまとめる。
+フロントエンド (SolidJS) の開発における規約・方針をまとめる。本ガイドラインは `staff-ui` と `owner-ui` の両方に適用される。
 
 ## 目次
 
@@ -32,10 +32,10 @@
 
 ## ディレクトリ構成
 
-[Feature-Sliced Design (FSD)](https://feature-sliced.design/) に準拠した構成を採用する。
+[Feature-Sliced Design (FSD)](https://feature-sliced.design/) に準拠した構成を採用する。`staff-ui` と `owner-ui` のいずれにも同じ構成を適用する (以下は `staff-ui/` を例に示すが、`owner-ui/` も同様)。
 
 ```
-frontend/src/
+{staff-ui,owner-ui}/src/
 ├── index.tsx
 │
 ├── app/                        # Layer: App — アプリケーション初期化

@@ -22,7 +22,7 @@
 | Claude Code Review | `claude-code-review.yml` | PR / `@claude review` コメント | AI コードレビュー |
 | Claude Security Review | `claude-sec-review.yml` | PR / `@claude sec-review` コメント | AI セキュリティレビュー |
 | Claude Reply | `claude-reply.yml` | PR レビューコメント `@claude reply` | AI レビュー返信 |
-| Deploy | `deploy.yml` | 手動トリガー | フロントエンド・バックエンドのデプロイ |
+| Deploy | `deploy.yml` | 手動トリガー | スタッフ UI・オーナー UI・バックエンドのデプロイ |
 | Terraform | `terraform.yml` | 手動トリガー | インフラデプロイ |
 
 ---
@@ -33,18 +33,18 @@
 
 ワークフローファイル: `.github/workflows/ci.yml`
 
-`main` ブランチへの PR 時に、フロントエンド・バックエンドそれぞれで 4 つのチェックを並列に実行する。すべてのチェックが通過した後、ビルドチェックを実行する。フロントエンドとバックエンドのジョブも互いに並列で実行される。
+`main` ブランチへの PR 時に、staff-ui・owner-ui・バックエンドそれぞれで 4 つのチェックを並列に実行する。すべてのチェックが通過した後、ビルドチェックを実行する。各プロジェクトのジョブも互いに並列で実行される。
 
 ```
 PR (main)
-  ├── Frontend (並列)                    ├── Backend (並列)
-  │   ├── format:check  (Prettier)      │   ├── format:check  (Prettier)
-  │   ├── lint           (ESLint)       │   ├── lint           (ESLint)
-  │   ├── typecheck      (tsc --noEmit) │   ├── typecheck      (tsc --noEmit)
-  │   └── test           (Vitest)       │   └── test           (Vitest)
-  │         │                           │         │
-  │         ▼                           │         ▼
-  │   build (vite build)                │   build (wrangler build)
+  ├── Staff UI (並列)              ├── Owner UI (並列)              ├── Backend (並列)
+  │   ├── format:check             │   ├── format:check             │   ├── format:check
+  │   ├── lint                     │   ├── lint                     │   ├── lint
+  │   ├── typecheck                │   ├── typecheck                │   ├── typecheck
+  │   └── test                     │   └── test                     │   └── test
+  │         │                      │         │                      │         │
+  │         ▼                      │         ▼                      │         ▼
+  │   build (vite build)           │   build (vite build)           │   build (wrangler build)
 ```
 
 ### 各ステップの詳細
@@ -59,14 +59,16 @@ PR (main)
 
 ### ツール構成
 
-#### フロントエンド
+#### フロントエンド (staff-ui / owner-ui 共通)
+
+設定ファイルは `staff-ui/` と `owner-ui/` それぞれに配置されているが、内容は同一である。
 
 | ツール | 設定ファイル | 備考 |
 |---|---|---|
-| ESLint | `frontend/eslint.config.js` | typescript-eslint + eslint-plugin-solid |
-| Prettier | `frontend/.prettierrc` | |
-| Vitest | `frontend/vitest.config.ts` | jsdom 環境 + vite-plugin-solid |
-| TypeScript | `frontend/tsconfig.json` | `strict: true`, `jsx: preserve`, `jsxImportSource: solid-js` |
+| ESLint | `{staff-ui,owner-ui}/eslint.config.js` | typescript-eslint + eslint-plugin-solid |
+| Prettier | `{staff-ui,owner-ui}/.prettierrc` | |
+| Vitest | `{staff-ui,owner-ui}/vitest.config.ts` | jsdom 環境 + vite-plugin-solid |
+| TypeScript | `{staff-ui,owner-ui}/tsconfig.json` | `strict: true`, `jsx: preserve`, `jsxImportSource: solid-js` |
 
 #### バックエンド
 
@@ -92,7 +94,8 @@ PR (main)
 テストファイルは各プロジェクトの `src/__tests__/` ディレクトリに配置する。
 
 ```
-frontend/src/__tests__/App.test.tsx
+staff-ui/src/__tests__/App.test.tsx
+owner-ui/src/__tests__/App.test.tsx
 backend/src/__tests__/health.test.ts
 ```
 
@@ -159,7 +162,7 @@ PR のレビューコメントに `@claude reply` を含めると、該当箇所
 | パラメータ | 選択肢 | 説明 |
 |---|---|---|
 | ブランチ | (GitHub UI で選択) | デプロイするブランチ |
-| target | `frontend` / `backend` / `both` | デプロイ対象 |
+| target | `staff-ui` / `owner-ui` / `backend` / `all` | デプロイ対象 |
 | environment | `dev` / `stg` / `prod` | 対象環境 |
 
 ### 実行フロー
@@ -167,24 +170,28 @@ PR のレビューコメントに `@claude reply` を含めると、該当箇所
 ```
 手動トリガー (ブランチ・target・environment を選択)
   │
-  ├── Frontend (target が frontend or both)
+  ├── Staff UI (target が staff-ui or all)
   │     npm ci → vite build → wrangler pages deploy
-  │     → Cloudflare Pages: ag-opesys-{env}
+  │     → Cloudflare Pages: ag-opesys-{env}-staff
   │
-  └── Backend (target が backend or both)
+  ├── Owner UI (target が owner-ui or all)
+  │     npm ci → vite build → wrangler pages deploy
+  │     → Cloudflare Pages: ag-opesys-{env}-owner
+  │
+  └── Backend (target が backend or all)
         npm ci → wrangler deploy
         → Cloudflare Workers: ag-opesys-{env}-api
 ```
 
-`both` を選択した場合、フロントエンドとバックエンドは並列にデプロイされる。
+`all` を選択した場合、staff-ui・owner-ui・バックエンドは並列にデプロイされる。
 
 ### デプロイ先リソース名
 
-| 環境 | フロントエンド (Pages) | バックエンド (Workers) |
-|---|---|---|
-| dev | `ag-opesys-dev` | `ag-opesys-dev-api` |
-| stg | `ag-opesys-stg` | `ag-opesys-stg-api` |
-| prod | `ag-opesys-prod` | `ag-opesys-prod-api` |
+| 環境 | Staff UI (Pages) | Owner UI (Pages) | バックエンド (Workers) |
+|---|---|---|---|
+| dev | `ag-opesys-dev-staff` | `ag-opesys-dev-owner` | `ag-opesys-dev-api` |
+| stg | `ag-opesys-stg-staff` | `ag-opesys-stg-owner` | `ag-opesys-stg-api` |
+| prod | `ag-opesys-prod-staff` | `ag-opesys-prod-owner` | `ag-opesys-prod-api` |
 
 ### 運用上の注意
 
@@ -205,10 +212,12 @@ Terraform によるインフラデプロイの詳細は [Infrastructure](Infrast
 
 CI と同じチェックをローカルで実行できる。
 
-### フロントエンド
+### フロントエンド (staff-ui / owner-ui)
+
+各 UI で同じコマンドを使用する。以下は `staff-ui` の例。`owner-ui` の場合は `cd owner-ui` に置き換える。
 
 ```bash
-cd frontend
+cd staff-ui   # または cd owner-ui
 
 # フォーマットチェック（修正なし）
 npm run format:check

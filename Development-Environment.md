@@ -26,44 +26,45 @@
 
 ## サービス構成
 
-ローカル開発環境は Docker Compose で5つのサービスを起動する。Caddy をリバースプロキシとして配置し、カスタムドメインで HTTPS アクセスを提供する。データベースはローカルの PostgreSQL に Neon HTTP プロキシ経由で接続する。
+ローカル開発環境は Docker Compose で 6 つのサービスを起動する。Caddy をリバースプロキシとして配置し、カスタムドメインで HTTPS アクセスを提供する。フロントエンドは役割別に `staff-ui` と `owner-ui` の 2 つの SPA に分かれている。データベースはローカルの PostgreSQL に Neon HTTP プロキシ経由で接続する。
 
 ```
-                    ┌─────────────────┐
-                    │   ホストマシン    │
-                    │                 │
-                    │  /etc/hosts     │
-                    │  127.0.0.1      │
-                    │    local.ag-opesys.dev
+                    ┌─────────────────────┐
+                    │     ホストマシン     │
+                    │                     │
+                    │  /etc/hosts         │
+                    │  127.0.0.1          │
+                    │    staff.local.ag-opesys.dev
+                    │    owner.local.ag-opesys.dev
                     │    api.local.ag-opesys.dev
-                    └────────┬────────┘
-                             │ :443
-┌────────────────────────────┼────────────────────────────┐
-│  Docker Compose            │                            │
-│                     ┌──────┴──────┐                     │
-│                     │    caddy    │                     │
-│                     │  (Caddy 2)  │                     │
-│                     │  :80 / :443 │                     │
-│                     └──┬──────┬───┘                     │
-│          ┌─────────────┘      └─────────────┐           │
-│          ▼                                  ▼           │
-│  ┌──────────────┐                  ┌──────────────┐     │
-│  │   frontend   │                  │    worker    │     │
-│  │   (Vite)     │                  │  (Wrangler)  │     │
-│  │    :3000     │                  │    :8787     │     │
-│  └──────────────┘                  └──────┬───────┘     │
-│                                           │ HTTP        │
-│                                    ┌──────┴───────┐     │
-│                                    │  neon-proxy  │     │
-│                                    │    :4444     │     │
-│                                    └──────┬───────┘     │
-│                                           │ TCP         │
-│                                    ┌──────┴───────┐     │
-│                                    │   postgres   │     │
-│                                    │ (PostgreSQL) │     │
-│                                    │    :5432     │     │
-│                                    └──────────────┘     │
-└─────────────────────────────────────────────────────────┘
+                    └──────────┬──────────┘
+                               │ :443
+┌──────────────────────────────┼──────────────────────────────┐
+│  Docker Compose              │                              │
+│                       ┌──────┴──────┐                       │
+│                       │    caddy    │                       │
+│                       │  (Caddy 2)  │                       │
+│                       │  :80 / :443 │                       │
+│                       └──┬───┬───┬──┘                       │
+│         ┌────────────────┘   │   └────────────────┐         │
+│         ▼                    ▼                    ▼         │
+│  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐   │
+│  │   staff-ui   │    │   owner-ui   │    │    worker    │   │
+│  │   (Vite)     │    │   (Vite)     │    │  (Wrangler)  │   │
+│  │    :3000     │    │    :3000     │    │    :8787     │   │
+│  └──────────────┘    └──────────────┘    └──────┬───────┘   │
+│                                                 │ HTTP      │
+│                                          ┌──────┴───────┐   │
+│                                          │  neon-proxy  │   │
+│                                          │    :4444     │   │
+│                                          └──────┬───────┘   │
+│                                                 │ TCP       │
+│                                          ┌──────┴───────┐   │
+│                                          │   postgres   │   │
+│                                          │ (PostgreSQL) │   │
+│                                          │    :5432     │   │
+│                                          └──────────────┘   │
+└─────────────────────────────────────────────────────────────┘
          │
     Auth0 (dev テナント)  ← 外部サービス
 ```
@@ -71,7 +72,8 @@
 | サービス | 技術スタック | ポート | 説明 |
 |---|---|---|---|
 | caddy | Caddy 2 | 80, 443 | リバースプロキシ (HTTPS 終端) |
-| frontend | SolidJS + Vite | 3000 (内部) | フロントエンド SPA |
+| staff-ui | SolidJS + Vite | 3000 (内部) | スタッフ向けフロントエンド SPA |
+| owner-ui | SolidJS + Vite | 3000 (内部) | オーナー向けフロントエンド SPA |
 | worker | Hono + GraphQL Yoga + Wrangler | 8787 (内部) | バックエンド API (Cloudflare Workers ローカルモード) |
 | neon-proxy | local-neon-http-proxy | 4444 | Neon HTTP プロキシ (ローカル PostgreSQL を Neon 互換 API で公開) |
 | postgres | PostgreSQL 17 | 5432 | データベース |
@@ -82,7 +84,8 @@
 
 | ドメイン | 転送先 |
 |---|---|
-| `https://local.ag-opesys.dev` | frontend (Vite :3000) |
+| `https://staff.local.ag-opesys.dev` | staff-ui (Vite :3000) |
+| `https://owner.local.ag-opesys.dev` | owner-ui (Vite :3000) |
 | `https://api.local.ag-opesys.dev` | worker (Wrangler :8787) |
 
 Caddy は `tls internal` により自己署名証明書を自動生成する。
@@ -106,7 +109,7 @@ cd ag-opesys
 `/etc/hosts` (Windows の場合 `C:\Windows\System32\drivers\etc\hosts`) に以下を追加する。
 
 ```
-127.0.0.1 local.ag-opesys.dev api.local.ag-opesys.dev
+127.0.0.1 staff.local.ag-opesys.dev owner.local.ag-opesys.dev api.local.ag-opesys.dev
 ```
 
 ### 3. 環境変数ファイルの作成
@@ -186,7 +189,8 @@ docker compose up -d
 docker compose logs -f              # 全サービス
 docker compose logs -f caddy        # Caddy のみ
 docker compose logs -f worker       # バックエンドのみ
-docker compose logs -f frontend     # フロントエンドのみ
+docker compose logs -f staff-ui     # スタッフ向け UI のみ
+docker compose logs -f owner-ui     # オーナー向け UI のみ
 docker compose logs -f postgres     # PostgreSQL のみ
 docker compose logs -f neon-proxy   # Neon HTTP プロキシのみ
 
@@ -212,9 +216,9 @@ dev テナントの SPA アプリケーションに以下の URL を登録する
 
 | 設定項目 | 値 |
 |---|---|
-| Allowed Callback URLs | `https://local.ag-opesys.dev/callback` |
-| Allowed Logout URLs | `https://local.ag-opesys.dev` |
-| Allowed Web Origins | `https://local.ag-opesys.dev` |
+| Allowed Callback URLs | `https://staff.local.ag-opesys.dev/callback`, `https://owner.local.ag-opesys.dev/callback` |
+| Allowed Logout URLs | `https://staff.local.ag-opesys.dev`, `https://owner.local.ag-opesys.dev` |
+| Allowed Web Origins | `https://staff.local.ag-opesys.dev`, `https://owner.local.ag-opesys.dev` |
 
 ### フロントエンドでの利用
 
@@ -314,7 +318,8 @@ docker compose up -d
 
 | サービス | URL | 説明 |
 |---|---|---|
-| フロントエンド | https://local.ag-opesys.dev | SolidJS SPA |
+| スタッフ向け UI | https://staff.local.ag-opesys.dev | SolidJS SPA |
+| オーナー向け UI | https://owner.local.ag-opesys.dev | SolidJS SPA |
 | GraphQL エンドポイント | https://api.local.ag-opesys.dev/graphql | GraphQL Yoga (GraphiQL UI 付き) |
 | ヘルスチェック | https://api.local.ag-opesys.dev/health | `{"status":"ok"}` を返す |
 
@@ -346,16 +351,18 @@ query {
 
 | サービス | 仕組み | 対象ディレクトリ |
 |---|---|---|
-| frontend | Vite HMR | `frontend/` |
+| staff-ui | Vite HMR | `staff-ui/` |
+| owner-ui | Vite HMR | `owner-ui/` |
 | worker | Wrangler dev | `backend/` |
 
-ホストの `frontend/` および `backend/` ディレクトリがコンテナ内にマウントされているため、ローカルでファイルを編集するだけで変更が反映される。
+ホストの `staff-ui/`、`owner-ui/`、`backend/` ディレクトリがコンテナ内にマウントされているため、ローカルでファイルを編集するだけで変更が反映される。
 
 > **注意:** `package.json` の依存関係を変更した場合は、コンテナ内で `npm install` を実行する。
 >
 > ```bash
-> cd backend && npm run install:in-docker   # バックエンド
-> cd frontend && npm run install:in-docker  # フロントエンド
+> cd backend   && npm run install:in-docker  # バックエンド
+> cd staff-ui  && npm run install:in-docker  # スタッフ向け UI
+> cd owner-ui  && npm run install:in-docker  # オーナー向け UI
 > ```
 
 ---
@@ -383,7 +390,8 @@ lsof -i :5432
 
 ```bash
 # 名前解決の確認
-ping local.ag-opesys.dev
+ping staff.local.ag-opesys.dev
+ping owner.local.ag-opesys.dev
 ping api.local.ag-opesys.dev
 ```
 
@@ -403,7 +411,7 @@ docker compose exec caddy caddy trust
 
 ```bash
 docker compose down
-docker volume rm ag-opesys_backend_node_modules ag-opesys_frontend_node_modules
+docker volume rm ag-opesys_backend_node_modules ag-opesys_staff_ui_node_modules ag-opesys_owner_ui_node_modules
 docker compose up --build
 ```
 
